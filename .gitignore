@@ -1,8 +1,36 @@
+# Python / Test artifacts
 __pycache__/
-*.pyc
+*.py[cod]
 *.pyo
 *.pyd
+.pytest_cache/
+.venv/
+venv/
+
+# OS / Editor
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
+
+# Runtime plugin data & caches
 downloads/
+transcripts/
+transcript_segments/
+asr_temp/
 subscriptions.json
+dashboard_history.json
+
+# Local credentials, cookies & secrets
+.env
+.env.*
+*.key
+*.pem
+cookie.txt
+cookies.txt
+*.cookie
+cmd_config.json
+.astrbot/
+*.log
+*.tmp
+*.bak

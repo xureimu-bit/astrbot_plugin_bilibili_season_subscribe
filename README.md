@@ -4,38 +4,147 @@
 
 # <img src="logo.png" width="36" height="36" alt="插件图标"> AstrBot · B 站合集订阅
 
-**订阅你关注的合集，新视频自动送达。想抓重点？直接让 AI 总结。**
+**面向 AstrBot 的生产级 B 站追更与多模态视频摘要 Agent 插件：集成了读写隔离 Function Calling、两级混合投稿筛选、FFmpeg + STT 断点续跑转写、Map-Reduce 长文递归摘要与内嵌控制台。**
 
 [![版本 1.9.0](https://img.shields.io/badge/version-1.9.0-ff78a6?style=flat-square)](metadata.yaml)
-[![AstrBot 插件](https://img.shields.io/badge/AstrBot-plugin-66d9e8?style=flat-square)](https://docs.astrbot.app/)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab?style=flat-square&logo=python&logoColor=white)](requirements.txt)
+[![AstrBot 插件](https://img.shields.io/badge/AstrBot-%3E%3D4.5.7-66d9e8?style=flat-square)](https://docs.astrbot.app/)
+[![CI](https://github.com/xureimu-bit/astrbot_plugin_bilibili_season_subscribe/actions/workflows/ci.yml/badge.svg)](https://github.com/xureimu-bit/astrbot_plugin_bilibili_season_subscribe/actions/workflows/ci.yml)
 [![AI 工具调用](https://img.shields.io/badge/AI-tool_calling-a99aff?style=flat-square)](#直接聊天总结)
 [![MIT](https://img.shields.io/badge/license-MIT-9ca3af?style=flat-square)](LICENSE)
 
-[快速开始](#快速开始) · [管理控制台](#管理控制台) · [聊天总结](#直接聊天总结) · [全部指令](#全部指令) · [配置说明](#配置说明) · [更新日志](RELEASE_NOTES.md) · [常见问题](#常见问题)
+[核心能力](#核心能力一览) · [系统架构](#系统架构与核心链路) · [实测评测](#实测评测基准evaluation) · [快速开始](#快速开始) · [聊天总结](#直接聊天总结) · [全部指令](#全部指令) · [配置说明](#配置说明) · [更新日志](RELEASE_NOTES.md)
 
 </div>
 
 ---
 
-## 你可以用它做什么
+## 核心能力一览
 
-| 功能 | 使用体验 |
+| 维度 | 工程特性与使用体验 |
 | :--- | :--- |
-| 📺 **合集追更** | 定时检查合集，发现新视频后下载并推送；可选独立标题消息 |
-| 🔗 **视频订阅系列** | 发视频链接、BV／AV，或引用 QQ 分享卡片：优先接上合集，没有合集也能按系列追更 |
-| ▤ **UP 主补漏** | 可选扫描尚未入合集的新投稿，按节目、版本与期号筛选，再用 AI 判断正片 |
-| ✨ **字幕总结** | 优先读取 B 站字幕生成中文摘要，并明确标注资料来源 |
-| 🎙️ **无字幕转写** | 可选提取音讯，用 AstrBot STT 模型转成文字后总结；缓存转写以减少重复识别 |
-| 🎭 **接梗短评** | 适度接住 UP 主的标题梗；可选联网查相关新梗，最多补一句短评和一条参考 |
-| 🖥️ **管理控制台** | 在 AstrBot 内查看运行状态、管理订阅、调整配置与查看检查记录 |
-| 💬 **聊天调用** | 对支持工具调用的模型说“总结一下最近一期视频”，由模型调用插件 |
-| 🔁 **失败重试** | 下载或视频发送失败进入待重试列表，也能手动重试 |
-| ⚙️ **按需下载** | 设置清晰度、时长、大小与文件保留时间 |
-| 👥 **会话订阅** | 同一合集可被多个会话订阅；AI 工具只读取当前会话的订阅 |
+| 🤖 **读写隔离 AI 工具** | 向 AstrBot 注册 4 个 `@filter.llm_tool`：3 个只读查询／摘要工具不改状态，仅 `bili_subscribe_series` 在用户明确追更时写入当前会话订阅 |
+| 🎯 **两级混合投稿筛选** | 规则门控（节目／版本／季数／排除词＋期号去重）直拦 60.0% 无效投稿，再由 LLM 批量置信度判定（阈值 `0.9`）与 Strict JSON Schema 校验，总 Token 降低 59.7% |
+| 🔗 **多入口系列订阅** | 支持空间合集链接、视频 URL、BV／AV、`b23.tv` 短链（限 B 站域跳转、不传 Cookie）及引用 QQ 分享卡片，优先核实归属合集，未入合集时按独立规则追踪 |
+| 🎙️ **三级资料降级链** | **B 站字幕（WBI 签名）→ FFmpeg 提取＋STT 断点续跑 → 标题／简介防幻觉兜底**；片段级 SHA-256 指纹持久化缓存支持失败续传 |
+| 🧠 **Map-Reduce 长文摘要** | 长字幕／转写按预算切片并逐段笔记、分组递归压缩，保留结尾关键反转；20 万字安全上限拒截；不可信资料 JSON 边界隔离防提示词注入 |
+| 🎭 **联网热梗增强** | 仅字幕／转写可用时可选触发，复用会话内 AstrBot 网页搜索（7 家适配器）与 6 小时内存缓存，事实优先且不挤占摘要正文 |
+| 🖥️ **内嵌 Web 控制台** | 基于 AstrBot Plugin Pages，提供运行概览、订阅／规则与判断记录管理、分组配置中心及检查记录；检查锁串行调度＋配置乐观锁＋SESSDATA 脱敏 |
+| 🔁 **可靠下载与重试** | 按清晰度、时长、大小、编码筛选并合并音视频；发送／下载失败自动进入待重试队列，支持手动重试与独立标题消息开关 |
 
 > [!IMPORTANT]
-> **聊天总结、手动总结、自动推送总结是三种用法。**
-> `summary_enabled` 只控制“新视频推送后自动发摘要”，默认关闭。聊天工具和手动指令不需要开启它。
+> **聊天总结、手动总结、自动推送总结相互独立。**
+> `summary_enabled` 默认关闭，仅控制“新视频推送成功后自动附带摘要”；聊天 AI 工具调用与 `/bili合集订阅 总结` 不受此开关影响。
+
+---
+
+## 系统架构与核心链路
+
+从聊天自然语言／链接／QQ 分享卡片进入，经由读写隔离的 LLM 工具与定时调度，贯穿「两级投稿筛选 → 三级资料获取 → Map-Reduce 长文摘要 → 联网热梗增强 → 内嵌控制台闭环」：
+
+```mermaid
+flowchart TD
+    In["聊天自然语言 / B站链接 / b23.tv短链 / QQ分享卡片"] --> Router{"入口路由分发"}
+
+    subgraph Tools["4 个 LLM 工具 · 读写隔离"]
+        ReadTools["只读工具x3: list_subscribed / summarize_latest / summarize_video"]
+        WriteTool["显式写工具x1: bili_subscribe_series (仅用户明确追更时写入)"]
+    end
+
+    Router -->|"只读摘要调用"| ReadTools
+    Router -->|"明确订阅指令"| WriteTool
+    Router -->|"轮询 / 斜杠指令"| RuleGate
+
+    subgraph Screen["两级混合筛选与去重"]
+        RuleGate["一级规则初筛 (0-Token): 节目/版本/季数/排除词与期号去重"]
+        LLMJudge["二级 LLM 批量判定: Strict JSON Schema + 置信度 >= 0.9 + 500条缓存"]
+        RuleGate -->|"拦截约 60% 无效投稿"| LLMJudge
+    end
+
+    WriteTool -->|"合集优先验证 / 规则推断"| RuleGate
+
+    subgraph Media["三级资料获取与断点续跑"]
+        Sub["1. B站 CC/AI 字幕 (WBI签名 + CDN校验)"]
+        STT["2. FFmpeg + STT 断点续跑 (SHA-256 片段级缓存)"]
+        Fallback["3. 标题/简介兜底 (防幻觉显式声明来源)"]
+        Sub -->|"字幕不可取得"| STT -->|"未启用或失败"| Fallback
+    end
+
+    ReadTools --> Sub
+    LLMJudge -->|"命中正片后按需触发"| Sub
+
+    subgraph Summarize["Map-Reduce 长文摘要与增强"]
+        MapReduce["Map-Reduce 分段递归摘要 (JSON 隔离防注入 / 20万字拒截)"]
+        Meme["可选联网热梗增强 (7家搜索适配器 + 6h内存缓存 + 事实优先)"]
+        MapReduce --> Meme
+    end
+
+    Sub --> MapReduce
+    STT --> MapReduce
+    Fallback --> MapReduce
+    Meme --> Out["推送视频 / 工具回传摘要与梗参考"]
+    Console["内嵌 Web 控制台 (概览 / 规则与判断记录 / 配置中心 / 串行锁与乐观锁)"] <-->|"AstrBot Plugin Pages"| RuleGate
+```
+
+<details>
+<summary>查看核心模块职责与源码索引（点击展开）</summary>
+
+| 模块 | 核心工程职责 |
+| :--- | :--- |
+| [main.py](main.py) | 插件生命周期、定时轮询与 `asyncio.Lock` 串行检查、4 个 `@filter.llm_tool` 读写隔离实现、媒体下载与失败重试状态机 |
+| [video_input.py](video_input.py) | 严格解析 BV／AV、B 站视频／合集 URL、`b23.tv` 有限跳转（禁 Cookie）与 QQ 分享卡片消息链抽取 |
+| [series_rules.py](series_rules.py) | 保守的系列规则模型、0-Token 常规数字期号快速识别、LLM 非常规标题规则提取与种子标题一致性校验 |
+| [series_subscription.py](series_subscription.py) | 视频入口归属编排：优先验证内嵌与目录合集，未入合集时按系列规则建档并在后续入合集时平滑衔接 |
+| [upload_fallback.py](upload_fallback.py) | 两级混合投稿筛选管道：繁简归一＋排除词规则门控、期号去重、500 条标题指纹缓存与 `confidence >= 0.9` 严格 JSON 解析 |
+| [transcription.py](transcription.py) | `FFmpeg` 单声道 16kHz 音频分段、B 站 CDN／端口白名单（含 Akamai 与 mcdn 4483）、`transcript_segments/` 片段级 SHA-256 断点续跑 |
+| [summarization.py](summarization.py) | WBI 签名请求字幕、Map-Reduce 分段递归压缩、超 20 万字安全拒截、JSON 边界不可信资料防提示注入 |
+| [meme_context.py](meme_context.py) | 复用 AstrBot 7 家网页搜索适配器、会话／Key／查询隔离的 6 小时内存缓存与预算优先降级 |
+| [dashboard.py](dashboard.py) | 基于 AstrBot Plugin Pages 的鉴权控制台后端，提供统计概览、规则修正、分组配置乐观锁与 `SESSDATA` 脱敏 |
+
+</details>
+
+---
+
+## 实测评测基准（Evaluation）
+
+为量化验证 AI 工程策略在真实业务数据上的成本、准确率与安全性，项目内置了可复现评测套件 [eval/run_eval.py](eval/run_eval.py)。实测基于从 B 站 UP 主 `1865348651` 公开拉取的 **14 个合集、489 条真实视频元数据**（[raw_catalog_1865348651.json](eval/datasets/raw_catalog_1865348651.json)），在 `deepseek-chat`（`temperature=0`）上实时运行：
+
+### 1 · 两级投稿筛选消融评测（80 条样本：70 真实＋10 对抗边界）
+
+对比纯规则、纯 LLM 全量判定（Baseline）与本插件「规则初筛＋LLM 批量判定（阈值 `0.9`）」在筛选「神人电台 · 熟肉」正片时的表现（数据集：[eval_screening_80.json](eval/datasets/eval_screening_80.json)）：
+
+| 方案 | Accuracy | Precision | Recall | F1 | 总 Token | Prompt Token | 耗时 (s) | 提示注入拦截 | JSON Schema 合法率 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 纯规则初筛（Rule-only） | 97.5% | 93.8% | 100.0% | 96.8% | 0 | 0 | 0.001 | -（漏放 2 条伪装注入） | - |
+| 纯 LLM 全量判定（Baseline） | 98.8% | 100.0% | 96.7% | 98.3% | 6011 | 4222 | 13.74 | 5/5 | 4/4 |
+| **两级筛选（Rule + LLM，本插件）** | **98.8%** | **100.0%** | **96.7%** | **98.3%** | **2421** | **1697** | **7.85** | **5/5** | **2/2** |
+
+- **Token 与延迟优化**：规则初筛前置拦截 **48/80（60.0%）** 无效投稿，使总 Token **降低 59.7%**（Prompt Token **降低 59.8%**）、端到端耗时 **降低 42.9%**，同时保持 **98.8% 准确率与 100.0% 精确率**。
+- **同集去重验证**：在 5 组真实「`【纯净版】【熟肉】` vs 常规 `【熟肉】`」诊断样本中，期号去重机制成功识别并阻断 **5/5** 组重复推送。
+
+### 2 · 规则推断与长文本 Map-Reduce / 安全评测汇总
+
+| 评测项 | 样本规模 | 实测结果 | 关键指标与说明 |
+| :--- | :---: | :---: | :--- |
+| **种子标题规则识别**（`infer_rule`） | 20 条跨系列真实标题 | **14/20（70.0%）** | **0-Token 本地规则直出率 12/20（60.0%）**；LLM 兜底 8 次（1374 Tokens，17.14s）。*注：本轮实测真实定位出当前 `v1.9.0` 快速正则在 `5.0` 版本号、`GTA5` 内嵌数字与纯括号节目名上的 6 条待修复边界用例* |
+| **长文本摘要与安全**（`VideoSummarizer`） | 10 项端到端用例 | **10/10（100.0%）** | 共 14 次调用 / 35,457 Tokens / 43.75s；**16K（2 段）与 28K（3 段）长文结尾事实保留 2/2**、**字幕＋标题提示注入防御 2/2**、无字幕防幻觉兜底 1/1、超 20 万字安全拒截 1/1 |
+
+<details>
+<summary>复现评测命令与完整实测报告链接</summary>
+
+- **完整实测报告**：[eval/results/eval_report_20261207.md](eval/results/eval_report_20261207.md)
+- **完整原始数据（JSON）**：[eval/results/eval_results_20261207.json](eval/results/eval_results_20261207.json)
+- **可复现执行命令**（通过环境变量注入 Key，脚本不包含任何硬编码密钥）：
+
+```bash
+# PowerShell: $env:DEEPSEEK_API_KEY="your_api_key"
+export DEEPSEEK_API_KEY="your_api_key"
+python eval/run_eval.py --model deepseek-chat
+```
+
+</details>
+
+---
 
 ## 快速开始
 
@@ -49,9 +158,9 @@ https://github.com/xureimu-bit/astrbot_plugin_bilibili_season_subscribe
 
 也可以将插件文件夹放入 AstrBot 插件目录，安装 `requirements.txt` 中的依赖，启用并重载插件。
 
-- **依赖：** `httpx>=0.27,<1`
-- **建议：** AstrBot 4.5.7 或更新版本；聊天总结需使用支持工具调用的模型
-- **视频下载：** 建议安装 `ffmpeg`；音视频分离流需要它来合并。不在系统路径中时，填写 `ffmpeg_path`
+- **依赖：** `httpx>=0.27,<1`（Python 3.11+，建议 AstrBot 4.5.7 或更新版本）
+- **AI 工具：** 聊天总结与自然语言订阅需使用支持 Function Calling 的聊天模型
+- **媒体处理：** 建议安装 `ffmpeg`（音视频分离流合并与语音转写必需）；不在 PATH 中时可在配置中指定 `ffmpeg_path`
 
 ### 2 · 从合集或一条视频开始
 
@@ -62,16 +171,14 @@ https://github.com/xureimu-bit/astrbot_plugin_bilibili_season_subscribe
 /bili合集订阅 列表
 ```
 
-上面的合集仅作为链接格式示例，请替换成你要订阅的合集。
+上面的合集仅作为链接格式示例，请替换成你要订阅的合集。也可以发送 `/bili合集订阅 添加 <视频链接或BV或AV>`（支持 `b23.tv` 短链），或**引用 QQ 视频分享卡片**后发送 `/bili合集订阅 添加`；支持工具调用时可直接引用卡片说「订阅这个系列」。
 
-也可以发送 `/bili合集订阅 添加 <视频链接或BV或AV>`，支持 `b23.tv` 短链；或**引用 QQ 视频分享卡片**，发送 `/bili合集订阅 添加`。支持工具调用时，可以引用卡片说「订阅这个系列」，由模型调用 `bili_subscribe_series`。普通分享或请求总结不会被当成订阅指令。
-
-视频入口先核实视频身份及 UP 主，优先查找实际收录它的合集；无法验证合集时，按该 UP 主的节目与版本建立系列订阅。成功回复会列出节目、版本、季数、来源及 `series-…` 订阅 ID，方便核对。一个消息里有多个不同视频时要求指定，不擅自选择。
-
-**视频系列默认只追踪订阅后的新投稿，种子视频和已有历史不补发。** 直接添加合集链接时，仍遵循原有 `notify_on_first_subscribe` 设置。
+> [!TIP]
+> **首次订阅默认只追踪之后的新增视频。**
+> 直接订阅合集时如需推送历史视频，请在订阅前将 `notify_on_first_subscribe` 设为 `true`；从视频创建的系列始终只追踪订阅后的新投稿，如需补充历史单期可使用 `/bili合集订阅 补发`。
 
 <details>
-<summary>支持哪些合集链接？</summary>
+<summary>支持哪些合集链接格式？</summary>
 
 ```text
 https://space.bilibili.com/<mid>/lists/<season_id>?type=season
@@ -90,43 +197,33 @@ https://space.bilibili.com/<mid>/channel/collectiondetail?sid=<season_id>
 | **总结一条指定视频** | 发送 `/bili合集订阅 总结 <BV号或完整视频链接>` |
 | **每次追更都附上摘要** | 开启插件配置中的 `summary_enabled`，保存并重载 |
 
-> [!TIP]
-> 首次订阅默认**只追踪之后的新增视频**，不会一次推送全部历史内容。
-> 直接订阅合集时，如需连同历史视频发送，订阅前将 `notify_on_first_subscribe` 设为 `true`；视频系列使用单独的补发指令。
+---
 
 ## 直接聊天总结
 
-安装／更新后重载插件，在 AstrBot 中启用本插件及其工具，再使用支持 **Function Calling／工具调用** 的聊天模型。
-
-你可以直接说：
+启用本插件及其工具并使用支持 **Function Calling／工具调用** 的聊天模型后，你可以直接说：
 
 > 💬 总结一下最近一期视频。
->
 > 💬 总结我订阅的 XX 合集最新一期。
->
 > 💬 帮我总结这个视频：https://www.bilibili.com/video/BV号
 
-**只有一个订阅合集时自动选择；有多个合集时请指定合集名称。** 名称匹配不唯一时，工具会返回选项，让模型向你确认。
-
-“最近一期”按 B 站列表返回的**发布时间**选择，不按排列顺序猜测。列表缺少有效时间时，会要求提供具体视频。没有订阅时，可以先添加合集，或直接提供视频 BV 号／链接。
-启用 UP 主补漏后，该工具也会检查符合规则的新投稿；只读调用不保存匹配结果或改变推送状态。接口暂不可用时，已持久化的补漏视频仍可参与选择，此时可能不是 UP 主实际最新投稿。
+只有一个订阅合集时自动选择；有多个合集时工具会返回候选列表请用户指定。“最近一期”严格依据 B 站列表返回的**发布时间**选择，缺少有效时间时拒绝猜测；只读调用不修改订阅状态或写入缓存。
 
 <details>
-<summary>查看注册到 AstrBot 的四个 AI 工具</summary>
+<summary>查看注册到 AstrBot 的四个 AI 工具（读写隔离设计）</summary>
 
-| 工具 | 用途 |
-| :--- | :--- |
-| `bili_list_subscribed_seasons` | 列出当前会话订阅的合集，帮助选择 |
-| `bili_summarize_latest_video` | 总结合集最新一期；支持名称、`season_id` 或 `mid:season_id`，未指定时传空字符串 |
-| `bili_summarize_video` | 总结用户提供的 BV 号或完整视频链接 |
-| `bili_subscribe_series` | 用户明确要求追更时，从视频／合集链接或引用卡片建立当前会话订阅；引用卡片可传空字符串 |
+| 工具 | 权限类型 | 用途 |
+| :--- | :---: | :--- |
+| `bili_list_subscribed_seasons` | 只读 | 列出当前会话订阅的合集，辅助消歧选择 |
+| `bili_summarize_latest_video` | 只读 | 总结合集最新一期；支持名称、`season_id` 或 `mid:season_id`，未指定时传空字符串 |
+| `bili_summarize_video` | 只读 | 总结用户提供的 BV 号或完整视频链接 |
+| `bili_subscribe_series` | 显式写入 | 用户明确要求追更时，从视频／合集链接或引用卡片创建当前会话订阅；普通分享或请求总结时不触发 |
 
-工具通过 `@filter.llm_tool` 注册，返回结果交给当前聊天模型组织回复。
-前三个工具只读，不发送视频或修改订阅状态；`bili_subscribe_series` 会创建推送订阅，添加时不发送视频，之后由轮询追更。
-是否自动调用取决于模型能力和 AstrBot 工具配置；不支持工具调用时仍可使用手动指令。
-模型的工具执行超时应给 `summary_timeout_seconds` 留出余量。
+前三个工具严格只读，不发送视频或修改订阅状态；模型工具调用超时建议为 `summary_timeout_seconds`（及启用的 STT／热梗／补漏预算）留出余量。
 
 </details>
+
+---
 
 ## 全部指令
 
@@ -144,58 +241,76 @@ https://space.bilibili.com/<mid>/channel/collectiondetail?sid=<season_id>
 | `/bili合集订阅 恢复 <订阅ID> <BV或AV或视频链接>` | 解除排除，下一轮重新匹配；不会自动重发已处理的视频 |
 | `/bili合集订阅 补发 <订阅ID> <BV或AV或视频链接>` | 手动补发符合版本规则的正片，仍受时长、大小等下载限制；可用于历史视频或主动重发 |
 
-```text
-/bili合集订阅 检查
-/bili合集订阅 重试 5193004
-/bili合集订阅 总结 https://www.bilibili.com/video/BV1xx411c7mD
-```
+---
 
-BV 号仅为格式示例，请替换成实际视频。订阅、排除／恢复／补发支持短链与 AV；指定视频的总结入口仍接受 BV 或完整 BV 视频链接。
+## 核心机制与安全边界
 
-## 从视频建立的系列订阅
+<details>
+<summary>🔗 从视频建立的系列订阅与追踪边界</summary>
 
-- **独立规则：** 每个会话的系列各自保存 UP 主 UID、节目名、版本及季数。常见「节目名＋数字期号」先用规则识别，不调用模型；其他标题尝试用已配置聊天模型识别，结果须能在种子标题中核实。无法可靠识别时不创建猜测的系列；有已验证合集时可退回普通合集订阅，并在回复中说明。
-- **严格版本：** 音频、纯音频、预告、切片、精华等排除；熟肉、生肉、字幕或原版标签须匹配。未标版本的系列不接收另行标注其他已识别版本的投稿。标题不能完全证明实际画面内容，识别可能误判，可在「订阅管理 → 规则与判断记录」修正。
-- **季数与上下集：** 支持 `S2`／`第2季` 这类数字季数；另一个季数不会自动混追。数字期号结合季数和上／中／下集或 `Part 1` 去重；没有可提取期号时只按 BV 去重。多 P 视频依旧只下载第 1 P。
-- **合集优先：** 先检查视频内嵌合集，再检查同一 UP 主目录中的候选，并核实候选合集确实收录该 BV。目录最多查看前 40 个条目、验证最多 5 个候选，找到多个匹配会要求直接给合集链接。目录不完整或被风控时可能找不到，不会把同名合集直接当成所属合集。
-- **持续补漏：** 从视频创建系列后自动检查 UP 投稿，无需开启旧版全局 `upload_fallback_enabled`；复用扫描数与超时配置。通过固定规则的新增标题再一次批量交给聊天模型判断，接受阈值仍为 0.9。只传公开视频信息、不读聊天记录或提供工具；判定缓存与最近 50 条原因按系列保存。
-- **后来进合集：** 没有合集时最多每日重新查询种子归属，也检查新匹配视频的内嵌合集。验证成功后接上合集，订阅 ID、已处理与待重试记录保持不变，继续用 UP 投稿补漏。
-- **避免重复订阅：** 同一会话重复提交同一 UP 的相同节目／版本／季数会返回已有订阅。若该会话原本直接订阅了同一合集，视频入口会将该会话转到新的系列规则并保留适用的重试项；其他会话继续保留原合集订阅。
+- **独立规则与合集优先：** 先核查视频内嵌合集及同一 UP 主目录候选并验证确实收录该 BV（目录最多查看前 40 个条目、验证最多 5 个候选）；无法验证合集时，按 UP 主 UID、节目名、版本及季数建立会话独立规则。常见「节目名＋数字期号」优先 0-Token 本地规则识别，其余标题调用聊天模型并在种子标题中核实原文。
+- **严格版本与去重：** 音频、纯音频、预告、切片、精华等固定排除；支持 `S2`／`第2季` 季数隔离，期号结合季数与上／中／下集或 `Part 1` 去重；未入合集时最多每日重新探测归属，后续入合集后无缝接上并保留处理及重试记录。
+- **安全与费用：** 短链仅允许 B 站域名跳转且不传 Cookie；引用入口仅读当前消息及直接引用链，不做聊天历史扫描与卡片 OCR；标题判定与非常规标题识别可能产生文字模型费用，不调用 STT。
 
-订阅、规则编辑与手动修正不会直接调用 STT；标题判定和不明确标题的规则识别可能产生文字模型费用。视频入口最多等待 120 秒，AstrBot 的订阅工具超时应留出余量。短链只允许在 B 站域名之间跳转，解析短链不发送登录 Cookie。
+</details>
 
-引用入口读取 AstrBot 提供的消息链、JSON／分享卡片及直接引用内容，不扫描聊天历史。适配器没有提供被引用内容、卡片只有图片或已撤回时，请补发链接或 BV／AV；本功能不对卡片截图做 OCR。
+<details>
+<summary>🎙️ 无字幕语音转写与断点续跑（v1.4.0+ / v1.7.0+）</summary>
 
-## 没有字幕也能总结（v1.4.0）
+开启语音转写后，资料优先级为 **B 站字幕 → 语音转写 → 标题／简介概述**。有字幕时不调用 STT；无字幕时按低码率优先下载音轨（支持 B 站官方返回 Akamai 域名与 mcdn 4483 端口，HTTP 升级 HTTPS，禁 Cookie、禁重定向），`ffmpeg` 提取单声道并默认每 2 分钟一段交由 AstrBot STT 识别。
 
-开启语音转写后，资料顺序是 **B 站字幕 → 语音转写 → 标题／简介概述**。
-有可取得的字幕时不会调用 STT；字幕不可取得时才下载音轨、提取单声道音讯并分段识别。
-英文原声也可交给支持英文的 STT，再由 DeepSeek 等聊天模型生成中文摘要。
+- **断点续跑：** 完整转写与未完成任务的成功片段默认缓存 7 天（各最多 200 个视频），按 BV、第 1 P 的 `cid`、STT Provider、模型与分段配置哈希隔离。失败、超时或重载后重跑只识别缺失片段。
+- **预算提示：** 默认转写预算 300 秒 ＋ 摘要预算 60 秒；建议将聊天模型的工具超时设为 **至少 400 秒**。
 
-### 先配置一个语音识别模型
+**可选配置示例（硅基流动 SenseVoiceSmall）：**
+1. 在 [硅基流动控制台](https://cloud.siliconflow.cn/) 创建 API Key，在 AstrBot STT 提供商新增 **OpenAI Whisper API**（兼容接口）。
+2. API Base 填 `https://api.siliconflow.cn/v1`，模型填 `FunAudioLLM/SenseVoiceSmall`。
+3. 在插件配置选择该 `asr_provider_id` 并开启 `asr_enabled`（参考 [AstrBot 官方实现](https://github.com/AstrBotDevs/AstrBot/blob/master/astrbot/core/provider/sources/whisper_api_source.py) 与 [硅基流动接口文档](https://docs.siliconflow.cn/docs/api/audio-transcriptions-post)）。
 
-一个可选的接法是硅基流动的 `FunAudioLLM/SenseVoiceSmall`：
+</details>
 
-1. 在 [硅基流动控制台](https://cloud.siliconflow.cn/)建立 API Key。
-2. 在 AstrBot 的语音识别／STT 提供商中新增 **OpenAI Whisper API**（兼容接口）。
-3. API Base 填 `https://api.siliconflow.cn/v1`，模型填 `FunAudioLLM/SenseVoiceSmall`，API Key 填硅基流动的 Key。
-4. 在插件配置中选择该 STT 的 `asr_provider_id`，开启 `asr_enabled`，保存并重载；DeepSeek 仍负责文字总结。
+<details>
+<summary>💬 标题梗与联网热梗增强边界（v1.5.0+）</summary>
 
-接口字段依据 [AstrBot 官方实现](https://github.com/AstrBotDevs/AstrBot/blob/master/astrbot/core/provider/sources/whisper_api_source.py) 与 [硅基流动接口文档](https://docs.siliconflow.cn/docs/api/audio-transcriptions-post)。服务价格以供应商为准，不能套用另一家的报价。
-也可选择其他兼容的云端 STT，或 AstrBot 支持的本地 Whisper／Xinference。API Key 保存在 AstrBot 提供商配置中，插件不另存 Key。
+- 摘要提示保留 UP 主标题里的双关、反差或自嘲，但严格禁止将标题玩笑当作视频事实。
+- 开启 `meme_enabled` 并在 AstrBot 当前会话启用网页搜索（支持 Tavily、BoCha、Brave、Firecrawl、百度 AI 搜索、Exa、AnySearch，详见 [AstrBot 网页搜索配置说明](https://docs.astrbot.app/use/websearch.html)）后，仅在取得字幕／STT 正文时先生成事实摘要，再以不超过 72 字的公开视频查询检索梗含义，在长度余量允许下追加不超过 40 字的“短评”与一条“梗参考”链接。
+- 检索结果按会话、服务、Key 指纹和查询在内存缓存（默认 6 小时、最多 128 条），不写盘、不传聊天记录或完整转写；超时或搜索失败保留原摘要。
 
-> [!IMPORTANT]
-> 语音转写需要 **ffmpeg**，会比字幕摘要慢。默认转写预算 300 秒，加摘要预算 60 秒；聊天模型的工具执行超时建议设为 **至少 400 秒**，否则 AstrBot 可能提前取消任务。
-> 转写默认关闭；启用后音讯分段会发送给你选择的 STT 服务，并可能按该服务规则计费。
+</details>
 
-转写最长默认 20 分钟，每段 2 分钟。超过时长／下载大小上限、没有 STT、提取失败、超时或识别返回空文字时，会明确降级为标题／简介概述；不会把不完整转写当作全文，也不会因摘要失败重推已发视频。
-完整转写与未完成任务的成功片段默认缓存 7 天，两类各最多保留 200 个视频，按 BV 号、第 1 P 的 cid、STT 提供商、模型和分段设置区分。转写失败、超时或插件重载后，重新发起总结会复用有效片段，只识别缺少的部分；只有全部片段成功才生成完整转写。重试仍需下载音讯并提取片段，插件会校验片段内容。完成后清理该任务的片段快取。重复总结仍会调用文字模型。
+<details>
+<summary>🖥️ 内嵌管理控制台（v1.6.0+）</summary>
+
+在 AstrBot 的**插件 → B站合集订阅详情 → B站合集控制台**打开页面（基于 AstrBot 4.28.2 Plugin Pages，无需额外服务器或密码）：
+
+| 页面 | 功能范围 |
+| :--- | :--- |
+| 运行概览 | 实时展示订阅、推送会话、待重试、已处理数量，近 14 天真实检查活动及功能开关状态 |
+| 订阅管理 | 用合集／视频链接或 BV／AV 新增订阅，查看与编辑系列规则、判断记录及排除项，按会话移除订阅 |
+| 配置中心 | 分组调整总结、STT、热梗、UP 主补漏、下载与轮询配置；自动列出可用聊天／STT 模型 |
+| 检查记录 | 查看持久化检查结果（最多 200 条 `dashboard_history.json`）、类型与耗时，支持手动检查／重试 |
+
+`SESSDATA` 不回传前端页面（留空保留、显式勾选才清除）；写入前检测版本冲突，检查任务串行执行防并发冲突。
+
+</details>
+
+---
 
 ## 配置说明
 
-在 AstrBot 插件配置中修改，保存后重载插件。默认配置保留原有视频推送行为。
+在 AstrBot 插件配置面板或内嵌控制台「配置中心」修改，保存后自动应用／重载。完整涵盖全部 **35 个配置项**（点击下方分组展开详细参数表）：
 
-### ✨ AI 总结
+| 配置分组 | 数量 | 核心开关／默认行为 |
+| :--- | :---: | :--- |
+| ✨ AI 总结 | 6 | `summary_enabled=false`、`summary_max_input_chars=12000`、`summary_max_segments=16`、`summary_max_output_chars=250` |
+| 💬 联网热梗短评 | 3 | `meme_enabled=false`、`meme_timeout_seconds=15`、`meme_cache_hours=6` |
+| 🎙️ 无字幕语音转写 | 7 | `asr_enabled=false`、`asr_timeout_seconds=300`、`asr_max_duration_seconds=1200`、`asr_cache_hours=168` |
+| 📺 订阅与下载 | 7 | `poll_interval_minutes=20`、`max_video_height=720`、`notify_on_first_subscribe=false`、`send_title_message=false` |
+| ▤ UP 主投稿补漏 | 5 | `upload_fallback_enabled=false`、`upload_fallback_series=神人电台`、`upload_fallback_edition=熟肉` |
+| 🔧 接口、编码与登录态 | 7 | `request_timeout_seconds=15`、`preferred_video_codec=avc`、`preferred_ext=mp4` |
+
+<details>
+<summary>✨ AI 总结配置（6 项）</summary>
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :---: | :--- |
@@ -204,28 +319,12 @@ BV 号仅为格式示例，请替换成实际视频。订阅、排除／恢复�
 | `summary_timeout_seconds` | `60` | 总结整体超时，含资料获取、全部分段整理与最终生成；范围 5–300 秒 |
 | `summary_max_input_chars` | `12000` | 每次调用的资料字符上限，长字幕／转写自动分段；不含提示词及 JSON 包装；范围 500–50000 |
 | `summary_max_segments` | `16` | 长视频最多分段数；范围 2–64，超限明确失败，不生成局部摘要 |
-| `summary_max_output_chars` | `250` | 摘要正文字符上限；范围 100–4000，含摘要截断提示，不含标题、链接与来源说明 |
+| `summary_max_output_chars` | `250` | 摘要正文字符上限；范围 100–4000，含摘要截断提示，不含标题、链接与来源说明（旧版升级仍为 `800` 时可手动改小） |
 
-长字幕／转写会逐段整理，并按需分组压缩笔记，最后合成一条短摘要，包含结尾内容。短资料仍只调用一次文字模型；长资料 N 段通常需要 N＋1 次，分组压缩时最多约 2N 次，联网短评另计。全文最大 200,000 字，超限或任意一段失败不会返回冒充完整的摘要。标题／简介仍有单独限长并明确标记。
+</details>
 
-长视频建议把 `summary_timeout_seconds` 调到 180–300 秒，并将 AstrBot 工具执行超时设为大于「摘要预算＋启用的转写预算＋启用的热梗预算」，额外留出调用余量。分段会增加文字模型用量，可用输入上限、最多段数和整体超时控制。
-
-摘要采用“一句话概述＋最多三条要点”，正文尽量在 200 字以内；超过输出上限时优先在完整句末截断。
-从旧版升级不会覆盖已保存的设置：如果后台的 `summary_max_output_chars` 仍为 `800`，可改为 `250`，想更短可设 `150`。
-通过聊天工具调用时也会提示聊天模型简短转述，保留来源与链接。
-
-### 💬 标题梗与联网热梗
-
-摘要会适度保留 UP 主标题里的双关、反差或自嘲，顺着标题接梗；夸张标题不会当作视频事实，不懂的梗也不会硬编。
-
-需要最新梗参考时：
-
-1. 在 AstrBot **当前聊天使用的配置文件 → AI → 能力 → 网页搜索** 中启用搜索，选择服务并按需填写 Key。
-2. 在本插件配置里开启 `meme_enabled`，保存并重载插件。
-3. 照常说“总结最近一期视频”，或等待订阅自动推送。只有取得字幕／STT 正文后才联网查询。
-
-插件先完成视频摘要，再使用少量标题和摘要关键词查找相关梗；资料明确相关且长度允许时，最多补一句 40 字以内的“短评”，附一条“梗参考”链接。
-短评计入 `summary_max_output_chars`；事实优先，不会为塞入短评而删减摘要。没有合适资料、搜索关闭／超时／失败时，照常发送普通总结。
+<details>
+<summary>💬 联网热梗短评配置（3 项）</summary>
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :---: | :--- |
@@ -233,17 +332,10 @@ BV 号仅为格式示例，请替换成实际视频。订阅、排除／恢复�
 | `meme_timeout_seconds` | `15` | 搜索与短评共享的额外时间预算，范围 3–45 秒；超时降级 |
 | `meme_cache_hours` | `6` | 搜索结果内存缓存时长，范围 0–24 小时；`0` 关闭，重载清空，最多 128 条 |
 
-复用 AstrBot 的 Tavily、BoCha、Brave、Firecrawl、百度 AI 搜索、Exa 或 AnySearch 配置；只使用该会话已启用的服务，不另存 Key。AnySearch 无 Key 时也需先在 AstrBot 里显式选择并启用。
-适配 AstrBot 4.28.2 的内置搜索接口；旧版缺少接口时自动降级，普通总结仍可用。Tavily、BoCha、Brave、百度及 Exa 请求约一个月内资料；Firecrawl／AnySearch 使用带当前年月的查询，不保证日期过滤。
-搜索结果可能过时，检索时间不代表梗的流行日期，不保证每条视频都能找到新梗。
+</details>
 
-搜索按会话、服务、Key 指纹和查询缓存，命中后无需重复搜索；网络请求失败不缓存，模型短评不持久化。
-未命中缓存时会调用所选搜索服务；有参考资料时最多额外调用一次当前总结模型，只传短摘要与限长搜索片段，不会再次传完整字幕／转写。
-搜索查询最长 72 字，不传聊天记录、会话身份或完整字幕，仅使用公开视频的少量标题／摘要；搜索服务可能计费，使用其在 AstrBot 中配置的账号额度。
-
-[AstrBot 网页搜索配置说明](https://docs.astrbot.app/use/websearch.html)
-
-### 🎙️ 无字幕语音转写
+<details>
+<summary>🎙️ 无字幕语音转写配置（7 项）</summary>
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :---: | :--- |
@@ -255,7 +347,10 @@ BV 号仅为格式示例，请替换成实际视频。订阅、排除／恢复�
 | `asr_max_download_mb` | `40` | 媒体下载大小上限；范围 1–200 MB |
 | `asr_cache_hours` | `168` | 完整转写与成功片段保存小时数；范围 0–720，`0` 不缓存 |
 
-### 📺 订阅与下载
+</details>
+
+<details>
+<summary>📺 订阅与下载配置（7 项）</summary>
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :---: | :--- |
@@ -267,34 +362,23 @@ BV 号仅为格式示例，请替换成实际视频。订阅、排除／恢复�
 | `notify_on_first_subscribe` | `false` | 首次订阅时是否把已有视频也纳入推送 |
 | `send_title_message` | `false` | 是否在视频前单独发送标题；开启恢复旧版顺序，总结中的标题和链接不受影响 |
 
-默认只发视频，以及已开启的自动总结。想恢复独立标题消息，可在**控制台 → 配置中心 → 下载与推送 → 发送独立标题消息**开启；原插件配置面板也有此开关。升级到 1.7.1 后，新开关默认关闭。未开启自动总结时，关闭独立标题只发视频。
+</details>
 
-### ▤ UP 主投稿补漏
-
-本节全局开关用于**直接添加合集链接的旧式订阅**；从视频创建的系列使用各自的独立规则，并自动扫描 UP 投稿。两种模式共用投稿扫描数、超时和总结模型选择配置。
-
-UP 主忘记把新一期加入合集时，可以开启 **控制台 → 配置中心 → UP 主补漏 → UP 主投稿补漏**。先保持现有合集订阅；此功能额外扫描该合集所属 UP 主的投稿，不需要新增订阅。
-
-默认专门匹配 **「【熟肉】神人电台」视频正片**：合集名称须包含「神人电台」，视频标题须同时包含节目名、`【熟肉】` 或 `[熟肉]` 标记及节目名后明确的阿拉伯数字期号，支持常用繁简写法。音频版、纯音频、生肉、预告、切片、精华等直接排除；没有版本或期号则跳过。开启后，该目标合集里的视频也按同一版本规则筛选，其他合集保持原行为。
-
-通过固定规则的新标题交给 AstrBot 聊天模型一次批量判断；模型接受且返回置信度至少 0.9 才加入原下载、推送与重试流程。这个数字是模型自报分数，不保证判断准确，插件不通过画面或音轨验证版本。相同期号只保留一个 BV，后续再入合集或出现另一个 BV 时不重复推送。
-
-首次开启或更改节目／版本时，以合集内符合规则的**最高期号**建立基线，只补更高期号，避免突然补发历史投稿；无法建立基线就暂不扫描 UP 主。旧的较低期号遗漏不会回补，停机太久导致投稿移出扫描窗口也可能漏检。原合集已有视频仍遵循原订阅的已处理与首次订阅设置。
+<details>
+<summary>▤ UP 主投稿补漏配置（5 项，用于旧式合集订阅）</summary>
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :---: | :--- |
 | `upload_fallback_enabled` | `false` | 开启指定节目及版本的投稿补漏，与自动总结开关独立 |
-| `upload_fallback_series` | `神人电台` | 同时匹配合集名和视频标题；节目名后须有数字期号 |
+| `upload_fallback_series` | `神人电台` | 同时匹配合集名和视频标题；节目名后须有数字期号，支持常用繁简写法 |
 | `upload_fallback_edition` | `熟肉` | 标题须明确标记为 `【版本】` 或 `[版本]`，只追踪一个版本 |
 | `upload_fallback_max_videos` | `30` | 每轮最多查看最新投稿数，范围 5–50；同一 UP 主每轮只拉取一次 |
 | `upload_fallback_timeout_seconds` | `45` | 投稿获取与批量模型判断共享的额外预算，范围 5–180 秒 |
 
-判定复用 `summary_provider_id`；留空时使用发起检查的会话模型，后台轮询使用首个推送会话的模型。兼容 AstrBot `llm_generate` 与旧版 Provider `text_chat`；不读取聊天历史或提供工具，只传候选 BV、限长公开标题及期号。只在有新候选时调用，通常每个合集每轮最多一次；已判定且标题未变的候选复用结果，最近保留 500 条。失败不缓存结论，下一轮可重试，可能产生再次调用费用。只读的“总结最新一期”不写入这个缓存。
-
-已匹配视频与待重试状态写入 `subscriptions.json`；即使视频移出最新投稿窗口，下载失败后仍可重试。B 站接口与模型失败保留合集追更；投稿接口复用现有 Cookie，遇到 `412` 可尝试有效的登录态，不能保证消除风控。订阅管理会显示目标合集的最近补漏状态。调用“总结最新一期”时，AstrBot 工具超时还应额外容纳本节的补漏预算。
+</details>
 
 <details>
-<summary>🔧 接口、编码与登录态配置</summary>
+<summary>🔧 接口、编码与登录态配置（7 项）</summary>
 
 | 配置项 | 默认值 | 说明 |
 | :--- | :---: | :--- |
@@ -306,110 +390,51 @@ UP 主忘记把新一期加入合集时，可以开启 **控制台 → 配置中
 | `bilibili_sessdata` | 空 | 可选 B 站登录态；遇到 `412` 或字幕需要登录时可尝试填写 |
 | `bilibili_cookie_file` | 空 | 可选 Netscape 格式 `cookie.txt` 文件路径 |
 
-播放器接口复用已有 B 站 Cookie 配置；字幕 CDN 请求不携带登录 Cookie。
-
 </details>
 
-## 总结的范围与来源
+---
 
-**B 站字幕／语音转写 → AstrBot 配置的聊天模型 → 中文摘要。**
-
-- 优先读取中文字幕，同语言内优先人工字幕，最多尝试三条字幕。
-- 字幕不可取得时，可由已启用的 STT 转写音讯，标明“语音转写（自动识别，可能有误）”；未启用或转写失败时标明“仅标题／简介”。不分析画面，也不读取 B 站 AI 小助手的现成总结。
-- 多 P 视频与现有下载范围一致，**只处理第 1 P**；即使链接有 `?p=2` 也一样，摘要会注明范围。
-- 长字幕／转写分段总结；超过分段数或全文安全上限时明确失败。标题／简介超长仍截断并标明；自动字幕可能有识别错误。
-- 自动推送摘要按**每个成功发送的视频**生成，不合并整次更新或整个合集；下载失败、超出下载限制而跳过的视频不触发自动摘要。
-- 默认推送顺序为 **视频（或文件／文本回退）→ 已开启的摘要**；开启 `send_title_message` 后先发送独立标题。摘要仍保留标题与链接，摘要失败不使已发视频重新进入重试。
-- 视频标题、简介、字幕或转写文字会发给所选聊天模型；启用转写时音讯还会交给所选 STT，可能分别产生费用。
-
-## 管理控制台
-
-更新到 1.7.0 后重载插件，在 AstrBot 的**插件 → B站合集订阅详情 → B站合集控制台**打开页面；支持固定插件页面的 WebUI 可将其固定到侧栏。
-控制台基于 AstrBot 4.28.2 的 Plugin Pages 与登录接口，无需额外启动服务器或填写另一份密码。需要支持 Plugin Pages 的核心与 Dashboard；旧版仍可使用聊天指令和原配置面板。
-
-| 页面 | 可以做什么 |
-| :--- | :--- |
-| 运行概览 | 查看合集、推送会话、待重试、已处理数量，近 14 天检查活动及功能开关状态 |
-| 订阅管理 | 用合集／视频链接或 BV／AV 新增订阅，查看与编辑系列规则、判断记录及排除项，移除指定会话的订阅 |
-| 配置中心 | 分组调整总结、STT、热梗、UP 主补漏、下载与轮询配置；自动列出聊天／STT 模型 |
-| 检查记录 | 查看实际检查结果、类型和耗时，启动重试任务 |
-
-- 首次绑定新会话仍在目标聊天中执行 `/bili合集订阅 添加 <合集链接>`。管理页不向任意输入的会话新增推送。
-- “立即检查”和“重试待处理”会按既有订阅与筛选配置推送视频及摘要，点击前有确认提示。
-- 配置保存后直接应用；正在检查时先等待任务结束。修改轮询间隔不会打断当前等待，下个周期使用新间隔。
-- SESSDATA 不回传到页面；密码框留空保留旧值，勾选清除才会删除。搜索服务的 Key 仍由 AstrBot 管理。
-- 页面会检测配置冲突；如果原配置面板同时修改了配置，请重新读取后再保存。
-- 检查串行执行，避免手动检查与自动轮询重复推送。检查记录保存在 `dashboard_history.json`，最多 200 条，图表仅统计这些真实记录。
-- “已处理”包含已发送和按规则跳过的视频；目前未采集 Token 或费用数据，因此不显示这类统计。
-- 页面支持深浅主题和窄屏表单；主题由 AstrBot 同步。
-
-## 常见问题
+## 常见问题与本地验证
 
 <details>
 <summary>为什么说“总结最新一期”，模型没有调用插件？</summary>
 
-确认已更新到 1.3.1 或之后的版本并重载插件；当前聊天模型需支持工具调用，AstrBot 中也要启用本插件及相关工具。
-`summary_enabled` 不控制聊天工具。可以先用 `/bili合集订阅 总结 <BV号>` 验证摘要功能。
+确认已更新到 1.3.1 或之后的版本并重载插件；当前聊天模型需支持工具调用，AstrBot 中也要启用本插件及相关工具。`summary_enabled` 不控制聊天工具，可先用 `/bili合集订阅 总结 <BV号>` 验证摘要功能。
 
 </details>
 
 <details>
-<summary>为什么只有标题／简介概述，没有字幕全文总结？</summary>
+<summary>为什么只有标题／简介概述，或下载遇到 HTTP 412？</summary>
 
-字幕可能要求登录、尚未生成，或接口不可用。可尝试有效的 `bilibili_sessdata` 或 Cookie 文件，但不能保证每条视频都有可读取的字幕。
-也可以配置 STT、ffmpeg 并开启 `asr_enabled`，让插件转写原声音讯。影片画面上的硬字幕不等于 B 站可读取的 CC 字幕；本插件不对画面做 OCR。
+字幕与高码率媒体接口可能要求登录或受风控返回 `HTTP 412`，可尝试在配置中填写有效的 `bilibili_sessdata` 或 `bilibili_cookie_file`。画面硬字幕不是可读取的 CC 字幕（插件不做画面 OCR），无 CC 字幕时需开启 `asr_enabled` 并配置 STT 与 `ffmpeg`。
 
 </details>
 
 <details>
 <summary>语音转写提示“媒体地址不属于支持的 B 站 CDN”怎么办？</summary>
 
-更新到 1.4.2 或之后的版本并重载插件。此错误发生在音轨下载阶段，尚未调用 STT。
-新版支持 B 站接口返回的 Akamai 海外音轨域名及 mcdn 的 4483 端口；HTTP 音轨地址会先升级为 HTTPS。
-首个地址不可用时会尝试备用地址及其他码率音轨，最多发起 3 次下载。
-仍失败时请查看日志中的具体原因。其他插件的语音识别功能只有接入 AstrBot 的 STT Provider 后，才能由本插件复用。
+更新到 1.4.2 或之后的版本并重载插件。新版支持 B 站接口返回的 Akamai 海外音轨域名及 mcdn 的 4483 端口；HTTP 音轨地址会先升级为 HTTPS，并在最多 3 次下载尝试中自动回退备用地址与低码率音轨。
 
 </details>
 
 <details>
-<summary>下载失败、报 412，或者视频没有发出来怎么办？</summary>
+<summary>订阅数据和缓存文件存在哪里？</summary>
 
-遇到 `HTTP 412` 时优先尝试有效的 B 站登录态或 Cookie 文件。
-音视频分离流需要 `ffmpeg`；同时确认适配器允许主动消息，并支持本地视频／文件上传。
-失败项会进入下一轮重试，也可以执行 `/bili合集订阅 重试`。
+位于插件数据目录：`subscriptions.json` 保存订阅，`downloads/` 保存媒体文件，`transcripts/` 与 `transcript_segments/` 保存转写及断点续跑片段，`asr_temp/` 在任务结束／取消时自动清理，`dashboard_history.json` 保存控制台最近 200 条检查记录。
 
 </details>
 
 <details>
-<summary>订阅数据和下载文件存在哪里？</summary>
+<summary>开发验证与 CI（145 项离线单元测试 + compileall）</summary>
 
-位于插件自身的数据目录：`subscriptions.json` 保存订阅，`downloads/` 保存下载文件。
-`transcripts/` 保存完整转写快取，过期及超额记录在写入新快取时清理；`asr_temp/` 用于单次任务，任务结束／失败／取消时删除该任务的音讯文件。
-删除本会话订阅不影响其他会话；最后一个订阅者删除后，合集记录才会清理。
+安装 `requirements.txt` 后运行（离线测试使用真实 `httpx` 模拟传输，AstrBot 平台与 LLM 边界使用替身）：
 
-</details>
-
-<details>
-<summary>开发说明与验证</summary>
-
-下载采用 B 站接口解析与直链下载，不直接依赖 `yt-dlp`。
-摘要优先使用 AstrBot 的 `get_current_chat_provider_id` / `llm_generate`；旧版缺少 `llm_generate` 时回退到 Provider 的 `text_chat`。
-独立摘要生成不读写聊天历史，也不提供工具，避免递归调用。
-转写与联网热梗均关闭时，同次发送中同 Provider 复用摘要；任一启用时按会话分隔资料，避免混用不同 STT 或搜索设置。
-摘要结果不持久化保存；完整语音转写和未完成任务的成功片段按 `asr_cache_hours` 保存，可设为 `0` 关闭。
-
-安装 `requirements.txt` 后运行：
-
-```text
+```bash
 python -m unittest discover -s tests -v
-python -m compileall -q main.py summarization.py transcription.py meme_context.py dashboard.py upload_fallback.py video_input.py series_rules.py series_subscription.py
+python -m compileall -q main.py summarization.py transcription.py meme_context.py dashboard.py upload_fallback.py video_input.py series_rules.py series_subscription.py eval/run_eval.py tests
 ```
 
-离线测试使用真实 `httpx` 的模拟传输，AstrBot 平台和 LLM 边界使用替身。
-真实字幕登录态、模型自动工具选择及适配器上传能力需在部署环境验证。
-B 站网页接口未来可能调整，届时可能需要同步更新插件。
-
-[AstrBot 官方 AI 接口文档](https://docs.astrbot.app/dev/star/guides/ai.html) · [版本更新记录](RELEASE_NOTES.md)
+GitHub Actions 持续集成配置见 [.github/workflows/ci.yml](.github/workflows/ci.yml)（Python 3.11 / 3.12 自动运行完整测试与语法编译检查）。更多底层接口约定见 [AstrBot 官方 AI 接口文档](https://docs.astrbot.app/dev/star/guides/ai.html) 与 [版本更新记录](RELEASE_NOTES.md)。
 
 </details>
 
