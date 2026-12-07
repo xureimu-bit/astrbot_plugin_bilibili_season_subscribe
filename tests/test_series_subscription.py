@@ -110,6 +110,71 @@ class RuleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             validate_rule({'series': '', 'edition': '', 'season': '0'}, row)
 
+    async def test_version_and_embedded_game_numbers_do_not_truncate_series(self):
+        summary = types.SimpleNamespace(_resolve_provider=AsyncMock())
+        cases = [
+            ('[中字]xQc的GTA RP 5.0征途 01：重走来时路', '[中字]xQc的GTA RP 5.0征途 02：平淡的打了一整集的工',
+             {'series': 'xqc的gta rp 5.0征途', 'edition': '中字', 'season': '0'}, 's0:e1:', 's0:e2:'),
+            ('[熟肉]xQc试图在混乱模式下通关GTA5故事模式-第1集', '[熟肉]xQc试图在混乱模式下通关GTA5故事模式 - 第3集',
+             {'series': 'xqc试图在混乱模式下通关gta5故事模式', 'edition': '熟肉', 'season': '0'}, 's0:e1:', 's0:e3:'),
+            ('【熟肉】文明6 01：秦始皇', '【熟肉】文明6 02：汉武帝',
+             {'series': '文明6', 'edition': '熟肉', 'season': '0'}, 's0:e1:', 's0:e2:'),
+            ('【熟肉】最终幻想14 第10集', '【熟肉】最终幻想14 第11集',
+             {'series': '最终幻想14', 'edition': '熟肉', 'season': '0'}, 's0:e10:', 's0:e11:'),
+            ('2025.5.17 跑酷直播回放01', '2025.5.17 跑酷直播回放02',
+             {'series': '2025.5.17 跑酷直播回放', 'edition': '', 'season': '0'}, 's0:e1:', 's0:e2:'),
+        ]
+        for first, second, expected, key1, key2 in cases:
+            with self.subTest(title=first):
+                v1, v2 = seed(title=first, bvid='BV1111111111'), seed(title=second, bvid='BV2222222222')
+                rule = await infer_rule(v1, summary, 'a')
+                self.assertEqual(rule, expected)
+                self.assertTrue(rule_matches(rule, v1))
+                self.assertTrue(rule_matches(rule, v2))
+                self.assertEqual(episode_key(rule, v1), key1)
+                self.assertEqual(episode_key(rule, v2), key2)
+        summary._resolve_provider.assert_not_called()
+        radio = {'series': '神人电台', 'edition': '熟肉', 'season': '0'}
+        self.assertEqual(episode_key(radio, seed(title='【熟肉】神人电台 5.0版本更新', bvid='BV3333333333')), 'bv:BV3333333333')
+        self.assertEqual(episode_key(radio, seed(title='【熟肉】神人电台 2025.5.17 直播', bvid='BV4444444444')), 'bv:BV4444444444')
+
+    async def test_bracketed_series_names_and_leading_tag_stripping_stay_consistent(self):
+        summary = types.SimpleNamespace(_resolve_provider=AsyncMock(return_value=('chat', None)),
+            _generate=AsyncMock(return_value=json.dumps({'series': '每周观察', 'edition': '熟肉', 'season': '0'})))
+        cases = [
+            ('【xQc和Aikobliss在rp服的恋爱日常】#1 女司机', '【xQc和Aikobliss在rp服的恋爱日常】#2 Ginger Jail',
+             {'series': 'xqc和aikobliss在rp服的恋爱日常', 'edition': '', 'season': '0'}, 's0:e1:', 's0:e2:'),
+            ('[睡前Meme] 01', '[睡前meme] 02',
+             {'series': '睡前meme', 'edition': '', 'season': '0'}, 's0:e1:', 's0:e2:'),
+            ('【纯净版】【熟肉】神人电台 53：没有人类了', '【熟肉】神人电台 54：续集',
+             {'series': '神人电台', 'edition': '熟肉', 'season': '0'}, 's0:e53:', 's0:e54:'),
+        ]
+        for first, second, expected, key1, key2 in cases:
+            with self.subTest(title=first):
+                v1, v2 = seed(title=first, bvid='BV1111111111'), seed(title=second, bvid='BV2222222222')
+                rule = await infer_rule(v1, summary, 'a')
+                self.assertEqual(rule, expected)
+                self.assertTrue(rule_matches(rule, v1))
+                self.assertTrue(rule_matches(rule, v2))
+                self.assertEqual(episode_key(rule, v1), key1)
+                self.assertEqual(episode_key(rule, v2), key2)
+        summary._resolve_provider.assert_not_called()
+        bracketed = {'series': '【xQc和Aikobliss在rp服的恋爱日常】', 'edition': '', 'season': '0'}
+        v_bracket = seed(title='【xQc和Aikobliss在rp服的恋爱日常】#1 女司机', bvid='BV5555555555')
+        self.assertEqual(validate_rule(bracketed, v_bracket), bracketed)
+        self.assertEqual(episode_key(bracketed, v_bracket), 's0:e1:')
+        self.assertTrue(rule_matches({'series': 'xqc和aikobliss在rp服的恋爱日常', 'edition': '', 'season': '0'},
+                                     seed(title='[xQc和Aikobliss在rp服的恋爱日常]#3 新篇')))
+        self.assertEqual(episode_key({'series': 'xqc和aikobliss在rp服的恋爱日常', 'edition': '', 'season': '0'},
+                                     seed(title='[xQc和Aikobliss在rp服的恋爱日常]#3 新篇')), 's0:e3:')
+
+        # Numbers inside subtitle prose after a colon must not trigger false fast-path truncation.
+        for prose_title in ('【熟肉】每周观察：今天聊 3 个更新', '【熟肉】每周观察：2025 总结'):
+            summary._resolve_provider.reset_mock()
+            rule = await infer_rule(seed(title=prose_title), summary, 'a')
+            self.assertEqual(rule['series'], '每周观察')
+            summary._resolve_provider.assert_awaited_once()
+
 
 class SeriesIntegrationTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = base.SubscriptionTests.asyncSetUp
